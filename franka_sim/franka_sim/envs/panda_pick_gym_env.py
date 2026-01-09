@@ -33,7 +33,7 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         control_dt: float = 0.02,
         physics_dt: float = 0.002,
         time_limit: float = 10.0,
-        render_spec: GymRenderingSpec = GymRenderingSpec(),
+        render_spec: GymRenderingSpec = GymRenderingSpec(height=224, width=224),
         render_mode: Literal["rgb_array", "human"] = "rgb_array",
         image_obs: bool = False,
     ):
@@ -70,7 +70,11 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         self._gripper_ctrl_id = self._model.actuator("fingers_actuator").id
         self._pinch_site_id = self._model.site("pinch").id
         self._block_z = self._model.geom("block").size[2]
-
+        self._renderer = mujoco.Renderer(
+            self._model,
+            height=render_spec.height,
+            width=render_spec.width,
+        )
         self.observation_space = gym.spaces.Dict(
             {
                 "state": gym.spaces.Dict(
@@ -110,6 +114,7 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
                             "panda/gripper_pos": spaces.Box(
                                 -np.inf, np.inf, shape=(1,), dtype=np.float32
                             ),
+
                         }
                     ),
                     "images": gym.spaces.Dict(
@@ -144,8 +149,13 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         self._viewer = MujocoRenderer(
             self.model,
             self.data,
+
+
         )
-        self._viewer.render(self.render_mode)
+        self._viewer.height = render_spec.height
+        self._viewer.width = render_spec.width
+        if self.render_mode == "human" :
+            self._viewer.render(self.render_mode)
 
     def reset(
         self, seed=None, **kwargs
@@ -171,6 +181,7 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         self._z_success = self._z_init + 0.2
 
         obs = self._compute_observation()
+
         return obs, {}
 
     def step(
@@ -219,16 +230,25 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         obs = self._compute_observation()
         rew = self._compute_reward()
         terminated = self.time_limit_exceeded()
+        block_z = self._data.sensor("block_pos").data[2]
+        success = block_z >= self._z_success
+        info = {"success": success, "is_success": success}
+        return obs, rew, terminated, False, info
 
-        return obs, rew, terminated, False, {}
+    def _render_one(self, cam_id):
+        self._renderer.update_scene(self._data, camera=cam_id)
+        img = self._renderer.render()
+        # 强制 np.uint8
+        if img.dtype != np.uint8:
+            img = np.clip(img * 255, 0, 255).astype(np.uint8)
+        return img
 
     def render(self):
-        rendered_frames = []
-        for cam_id in self.camera_id:
-            rendered_frames.append(
-                self._viewer.render(render_mode="rgb_array", camera_id=cam_id)
-            )
-        return rendered_frames
+        # 返回 dict，杜绝 list 维度被误认为 batch
+        return {
+            "front": self._render_one(0),
+            "wrist": self._render_one(1),
+        }
 
     # Helper methods.
 
@@ -267,7 +287,10 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
 
         if self.image_obs:
             obs["images"] = {}
-            obs["images"]["front"], obs["images"]["wrist"] = self.render()
+            frames = self.render()
+            obs["images"]["front"] = frames["front"]
+            obs["images"]["wrist"] = frames["wrist"]
+
         else:
             block_pos = self._data.sensor("block_pos").data.astype(np.float32)
             obs["state"]["block_pos"] = block_pos
@@ -289,9 +312,10 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
 
 
 if __name__ == "__main__":
-    env = PandaPickCubeGymEnv(render_mode="human")
+    env = PandaPickCubeGymEnv(render_mode="rgb_array")
     env.reset()
     for i in range(100):
         env.step(np.random.uniform(-1, 1, 4))
+        print(i)
         env.render()
     env.close()
