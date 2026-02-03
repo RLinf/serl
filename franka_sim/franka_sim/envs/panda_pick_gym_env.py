@@ -33,7 +33,7 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         control_dt: float = 0.02,
         physics_dt: float = 0.002,
         time_limit: float = 10.0,
-        render_spec: GymRenderingSpec = GymRenderingSpec(height=224, width=224),
+        render_spec: GymRenderingSpec = GymRenderingSpec(),
         render_mode: Literal["rgb_array", "human"] = "rgb_array",
         image_obs: bool = False,
     ):
